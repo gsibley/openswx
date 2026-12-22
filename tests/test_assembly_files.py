@@ -45,6 +45,55 @@ def _assembly(folder: Path, name="Asm") -> str:
     return S.save_part(str(folder / f"{name}.oswasm"))["saved"]
 
 
+def test_open_nested_component_in_a_separate_tab(tmp_path):
+    _close_all()
+    _plate()
+    S.new_assembly("Fixture")
+    S.insert_component("Plate", position=[100, 0, 0])
+    asm = S.APP.asm
+    c = asm.components[0]
+    c.name, c.link = "Frame-1/Rail-2/Plate-1", None
+    path = S.save_part(str(tmp_path / "Fixture.oswasm"))["saved"]
+    _close_all()
+    S.open_part(path)
+    asm = S.APP.asm
+    before = json.dumps(asm.to_dict(), sort_keys=True)
+    part = S.call("open_component", {"component": c.name})
+    assert part["volume_mm3"] == pytest.approx(40 * 20 * 5)
+    assert part["path"] is None and "context" not in S.get_mesh()
+    assert S.get_mass_properties()["bounding_box"]["max"][0] == pytest.approx(40.)
+    S.edit_feature(_extrude(), {"depth": 10})
+    S.activate_document("Fixture")
+    assert not asm.dirty and json.dumps(asm.to_dict(), sort_keys=True) == before
+    assert S.get_mass_properties()["volume"] == pytest.approx(40 * 20 * 5)
+    reopened = S.call("open_component", {"component": c.name})
+    assert reopened["name"] == part["name"] and reopened["volume_mm3"] == pytest.approx(40 * 20 * 10)
+    assert len(S.list_documents()["documents"]) == 2
+
+
+def test_open_component_reuses_linked_part():
+    _close_all()
+    _pin()
+    S.new_assembly("Fixture")
+    S.insert_component("Pin")
+    part = S.call("open_component", {"component": "Pin-1"})
+    assert part["name"] == "Pin" and S.APP.active == "Pin"
+    assert len(S.list_documents()["documents"]) == 2
+
+
+def test_open_component_refuses_a_subassembly_without_switching_tabs():
+    _close_all()
+    _plate()
+    S.new_assembly("Frame")
+    S.insert_component("Plate")
+    S.new_assembly("Fixture")
+    S.insert_component("Frame")
+    before = S.list_documents()
+    with pytest.raises(S.CommandError, match="part component"):
+        S.call("open_component", {"component": "Frame-1"})
+    assert S.list_documents() == before
+
+
 def test_saving_an_assembly_writes_each_part_to_its_own_file(tmp_path):
     _close_all()
     path = _assembly(tmp_path)

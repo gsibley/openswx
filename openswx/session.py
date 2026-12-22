@@ -198,7 +198,7 @@ _VIEW_ONLY_HINTS = {
 # batch checks each of its commands. Every other mutating command on a view-only active document is refused before
 # it runs, with the reason.
 VIEW_ONLY_ALLOWED = frozenset({
-    "new_part", "new_assembly", "open_part", "save_part", "activate_document", "close_document", "recover_document",
+    "new_part", "new_assembly", "open_part", "open_component", "save_part", "activate_document", "close_document", "recover_document",
     "discard_recovered", "save_custom_material", "delete_custom_material", "rollback", "activate_configuration",
     "activate_display_state", "show_alternate_position", "set_exploded", "return_to_assembly",
     "save_library_feature",
@@ -492,7 +492,7 @@ def confine(name: str, path, what: str = "file") -> None:
 
 
 # Commands that are about files and the session, not about what the document is: never part of its script.
-NO_JOURNAL = {"new_part", "new_assembly", "open_part", "save_part", "save_drawing_document", "activate_document",
+NO_JOURNAL = {"new_part", "new_assembly", "open_part", "open_component", "save_part", "save_drawing_document", "activate_document",
               "close_document", "export_file", "export_bom", "export_drawing", "export_sketch_dxf",
               "export_flat_pattern_dxf", "export_edrawing", "pack_and_go", "motion_export", "undo", "redo",
               "recover_document", "discard_recovered", "save_custom_material", "delete_custom_material",

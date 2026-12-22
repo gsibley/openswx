@@ -131,7 +131,8 @@ const MIXIN = {
         ctx: (e) => this.ctxMenu(e, [
           ...(!c.subassembly && !c.derived ? [["edit", "Edit Part (in context)", () => this.run("edit_in_context", { component: c.name }).then(() => this.vp.zoomFit())]] : []),
           ...(c.subassembly && c.cloud?.document ? [["assembly", "Open Subassembly", () => this.run("collab_open", { document_id: c.cloud.document }).then(() => { this.vp.zoomFit(); this.refreshCollab(); })]] : []),
-          ...(c.link ? [["edit", "Open Part", () => this.run("activate_document", { name: c.link }).then(() => this.vp.zoomFit())]] : []),
+          ...this.openPartItems(c),
+          ...(c.subassembly && c.link && !c.cloud?.document ? [["assembly", "Open Subassembly", () => this.switchDocument(c.link)]] : []),
           [c.fixed ? "eye" : "options", c.fixed ? "Float" : "Fix", () => this.run("fix_component", { name: c.name, fixed: !c.fixed })],
           ...(!c.derived && this.asmIsCloud() ? [["insert_comp", "Replace Component...", () => this.asmCloudInsertDialog({ replace: c.name })]] : []),
           ...(!c.derived && !this.asmIsCloud() ? [["insert_comp", "Replace Component...", () => this.modal(`Replace ${c.name}`, `<div class="field"><label>With (an open part's name or a file path)</label><input id="rcs" value=""></div>

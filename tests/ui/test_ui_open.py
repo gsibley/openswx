@@ -183,3 +183,32 @@ def test_component_selection_in_tree_and_view(page, tmp_path):
     assert selected.get_attribute("data-component") == last
     click(x - 10, y, 5)
     assert selected.count() == 0 and page.evaluate("T.colors", last) == base
+
+
+def test_open_part_from_tree_face_and_edge_reuses_the_tab(page, tmp_path):
+    from build123d import Box
+    from openswx.core.document import PartDocument
+    from openswx.core.features import encode_shape
+
+    plate = PartDocument("Plate")
+    plate.add_feature("import", {"brep": encode_shape(Box(20, 10, 5))})
+    path = tmp_path / "Pair.oswasm"
+    components = [{"name": f"Frame-{i}/Plate-1", "part": plate.to_dict(), "fixed": True,
+                   "x": [0, 0, 0, 30 * i, 0, 0]} for i in range(2)]
+    path.write_text(json.dumps({"format": "openswx-assembly", "version": 1, "name": path.stem, "components": components}))
+    assert page.evaluate("p => T.open(p)", str(path))["ok"]
+    tabs = page.evaluate("T.tabs()")
+    page.locator("#tree [data-component]").last.click(button="right")
+    menu = page.locator("#ctxmenu").get_by_text("Open Part", exact=True)
+    menu.click(timeout=5000)
+    page.wait_for_function("app.model.name === 'Plate (copy)' && app.vp.faces.size === 6")
+    for x, kind in ((30, "face"), (40, "edge")):
+        page.locator("#doctabs .dt-tab[data-name='Pair']").click()
+        page.wait_for_function("app.model.name === 'Pair' && app.vp.faces.size === 12")
+        page.evaluate("() => { app.vp._setView('front', false); app.vp.zoomFit(false); }")
+        sx, sy, _ = page.evaluate("x => app.vp.toScreen([x, 0, 2.5])", x)
+        assert page.evaluate("p => app.vp.pick(...p).kind", [sx, sy]) == kind
+        page.locator("#view").click(button="right", position={"x": sx, "y": sy})
+        menu.click(timeout=5000)
+        page.wait_for_function("app.model.name === 'Plate (copy)'")
+        assert page.evaluate("T.tabs()") == tabs + ["Plate (copy)"]

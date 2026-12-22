@@ -81,8 +81,10 @@ const MIXIN = {
       const pick = vp.pick(e.x, e.y, { kinds: this.filterKinds() });
       const items = [["select", "Select Other", () => this.selectOther(e)], ["zoom_fit", "Zoom to Fit", () => vp.zoomFit()], ["mark", "Mark for Agent", () => this.markStart()]];
       if (this.pm.active) items.unshift(["ok", "OK", () => this.pmOK()], ["cancel", "Cancel", () => this.pmCancel()], "-");
-      if (pick?.kind === "face" && this.model.kind === "assembly") {
+      if ((pick?.kind === "face" || pick?.kind === "edge") && this.model.kind === "assembly") {
         const comp = componentOf(pick.id);
+        const component = this.model.components.find((c) => c.name === comp);
+        if (component) items.unshift(...this.openPartItems(component));
         items.push("-", ["eye", "Hide Component", () => this.toggleComponents([comp])], ["eye", "Isolate", () => this.isolateComponents([comp])]);
         if (this.hiddenComps.size) items.push(["eye", "Show All Components", () => this.showAllComponents()]);
       }
@@ -90,6 +92,24 @@ const MIXIN = {
       if (pick?.kind === "sketch") items.unshift(["sketch", `Edit ${pick.sketch}`, () => this.enterSketch(pick.sketch)], "-");
       this.ctxMenu(e.event, items);
     });
+  },
+
+  openPartItems(c) {
+    if (c.subassembly || c.derived?.mirror || c.cloud?.placeholder || c.cloud?.deleted) return [];
+    if (this.asmIsCloud() && !c.cloud?.document) return [];
+    return [["edit", "Open Part", async () => {
+      if (this.openingPart) return;
+      this.openingPart = true;
+      try {
+        if (c.cloud?.document) {
+          await this.run("collab_open", { document_id: c.cloud.document });
+          this.refreshCollab();
+        } else {
+          await this.run("open_component", { component: c.name });
+        }
+        this.vp.zoomFit(false);
+      } finally { this.openingPart = false; }
+    }]];
   },
 
   moveBox(e) {

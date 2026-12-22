@@ -323,7 +323,7 @@ def encode_shape(shape: Shape) -> str:
 _MP_CACHE: dict = {}
 
 
-def mass_properties(shape: Shape | None, density_kg_m3: float = 1000.0) -> dict:
+def mass_properties(shape: Shape | None, density_kg_m3: float = 1000.0, *, cached_only: bool = False) -> dict | None:
     if shape is None:
         return {"volume": 0.0, "surface_area": 0.0, "mass": 0.0, "center_of_mass": None, "bodies": 0}
     # shapes are immutable and every rebuild makes new ones, so results are cached per shape. (hash(shape) is
@@ -333,6 +333,8 @@ def mass_properties(shape: Shape | None, density_kg_m3: float = 1000.0) -> dict:
     hit = _MP_CACHE.get(key)
     if hit is not None and hit[0].IsSame(shape.wrapped):
         return dict(hit[1])
+    if cached_only:
+        return None
     out = _mass_properties(shape, density_kg_m3)
     if len(_MP_CACHE) > 64:
         _MP_CACHE.clear()

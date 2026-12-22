@@ -47,6 +47,27 @@ _UI_EVAL = os.environ.get("OPENSWX_UI_EVAL", "").strip().lower() not in ("", "0"
 _INLINE_SCRIPT = re.compile(r'<script(?=[\s>])(?![^>]*\bsrc=)(?![^>]*\bnonce=)', re.I)
 
 
+def _viewport_mesh() -> bytes:
+    """Keep one packed frame per open assembly across tab switches."""
+    if not S.APP.lock.acquire(timeout=30):
+        raise HTTPException(status_code=503, detail="openswx is busy, try again")
+    try:
+        doc = S.APP.active_doc
+        key = doc.mesh_key() if getattr(doc, "kind", "part") == "assembly" else None
+        cached = getattr(doc, "_packed_mesh", None)
+        if key is not None and cached and cached[0] == key:
+            return cached[1]
+        mesh = S.get_mesh()
+    finally:
+        S.APP.lock.release()
+    data = encode_mesh(mesh)
+    # Publish the bytes together with the key captured under the lock. A subsequent edit
+    # changes that key, even if it happened while the bytes were being packed.
+    if key is not None:
+        doc._packed_mesh = (key, data)
+    return data
+
+
 def create_app(mount_mcp: bool = True, token: str | None = "auto", host: str = "127.0.0.1",
                view_token: str | None = None) -> FastAPI:
     """The server application. `token`: what /api/ and /mcp ask for ("auto": the user's saved token; None: no
@@ -73,7 +94,7 @@ def create_app(mount_mcp: bool = True, token: str | None = "auto", host: str = "
     app.add_middleware(security.Guard, token=token, loopback_only=security.is_loopback(host), view_token=view_token)
     # large JSON (the mesh, the model) about 6x smaller on the wire; the event stream is left uncompressed
     from starlette.middleware.gzip import GZipMiddleware
-    app.add_middleware(GZipMiddleware, minimum_size=4096)
+    app.add_middleware(GZipMiddleware, minimum_size=4096, compresslevel=1)
 
     @app.middleware("http")
     async def ui_headers(request: Request, call_next):
@@ -146,8 +167,8 @@ def create_app(mount_mcp: bool = True, token: str | None = "auto", host: str = "
             return {"ok": False, "error": f"no preview for {body.get('name')}"}
 
     @app.get("/api/state")
-    def state():
-        return {"version": S.APP.version, "model": S.get_model(), "documents": S.list_documents()}
+    def state(include_volume: bool = True):
+        return {"version": S.APP.version, "model": S.get_model(include_volume=include_volume), "documents": S.list_documents()}
 
     @app.get("/api/collab")
     def collab():
@@ -189,7 +210,7 @@ def create_app(mount_mcp: bool = True, token: str | None = "auto", host: str = "
     @app.get("/api/mesh.bin")
     def mesh_binary():
         """The same mesh as /api/mesh, with its big number arrays as little-endian typed-array buffers."""
-        return Response(encode_mesh(S.get_mesh()), media_type="application/octet-stream")
+        return Response(_viewport_mesh(), media_type="application/octet-stream")
 
     def collab_revision() -> int:
         mod = sys.modules.get("openswx.collab.doc")

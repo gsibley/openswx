@@ -75,7 +75,7 @@ const MIXIN = {
     if (box.classList.contains("starting")) { box.classList.remove("starting"); this.homeShow("recent"); }
     const [s, st] = await Promise.all([
       this.api("/api/command", { name: "get_settings", args: {} }).catch(() => null),
-      this.api("/api/state").catch(() => null),
+      this.api("/api/state?include_volume=false").catch(() => null),
     ]);
     if (this.homeDismissed) return; // (e.g. an agent acted while this was loading)
     const want = !!(s?.ok && s.result.settings.show_home && st?.model?.throwaway && (st.documents?.documents || []).length <= 1);

@@ -42,6 +42,34 @@ def test_tessellation_closed_outward_and_cached():
     assert "color" not in again["faces"][0] and again["faces"][0]["v"] == m["faces"][0]["v"]
 
 
+def test_display_reuses_complete_occurrence_mesh_and_clears_partial_one(monkeypatch):
+    from nanocct import BRepMesh
+    from nanocct.BRep import BRep_Tool
+    from nanocct.TopLoc import TopLoc_Location
+
+    shape = Box(10, 20, 30)
+    occurrence = shape.moved(Pos(100, 0, 0))
+    mesher = BRepMesh.BRepMesh_IncrementalMesh
+    mesher(occurrence.faces()[0].wrapped, 0.05, True, 0.2, True)
+
+    def meshed_faces():
+        return sum(BRep_Tool.Triangulation_s(f.wrapped, TopLoc_Location()) is not None for f in shape.faces())
+
+    before = []
+
+    def track(*args):
+        before.append(meshed_faces())
+        return mesher(*args)
+
+    assert meshed_faces() == 1
+    monkeypatch.setattr(BRepMesh, "BRepMesh_IncrementalMesh", track)
+    geom.tessellate(occurrence)
+    local = geom.tessellate(shape)
+    assert before == [0, 6]
+    assert _mesh_volume(local) == pytest.approx(6000)
+    assert min(x for f in local["faces"] for x in f["v"][::3]) == pytest.approx(-5)
+
+
 def test_triangle_fill_matches_one_at_a_time():
     """The scanline fill of many triangles gives the image of the old fill, one triangle at a time."""
     rng = np.random.default_rng(3)

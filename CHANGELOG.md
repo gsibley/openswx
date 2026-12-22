@@ -28,6 +28,8 @@ formats or commands; files are migrated automatically and the change is listed h
 
 ### Fixed
 
+- Opening a part and switching tabs no longer wait for a full mass calculation. Returning to an unchanged
+  assembly reuses its display mesh. Mass Properties still calculates the exact values on request.
 - On Linux without GTK or Qt for Python, as in the packed Linux build, `openswx` opens in the default browser instead
   of ending with an error. Its tray icon, where the desktop shows one, opens the page again and quits openswx.
 - The packed Linux build no longer passes its own library path to the browser and file manager it starts.

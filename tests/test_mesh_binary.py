@@ -97,6 +97,38 @@ def test_mesh_bin_route_carries_assembly_faces():
         assert all("/" in f["id"] for f in back["faces"])
 
 
+def test_assembly_frame_reused_across_tabs_until_linked_part_or_pose_changes(monkeypatch):
+    from openswx.server.web_server import _viewport_mesh
+    S.new_part("Block")
+    sk = S.create_sketch("Top")["sketch"]
+    S.sketch_rectangle(sk, [0, 0], [10, 10])
+    feature = S.extrude(sk, 5)["feature"]
+    S.new_assembly("Cached")
+    S.insert_component("Block", fixed=False)
+    asm = S.APP.asm
+    original = asm.mesh
+    calls = []
+
+    def counted():
+        calls.append(1)
+        return original()
+
+    monkeypatch.setattr(asm, "mesh", counted)
+    frame = _viewport_mesh()
+    S.activate_document("Block")
+    S.activate_document("Cached")
+    assert _viewport_mesh() == frame and len(calls) == 1
+    S.activate_document("Block")
+    S.edit_feature(feature, {"depth": 8})
+    S.activate_document("Cached")
+    changed = _viewport_mesh()
+    assert changed != frame and len(calls) == 2
+    S.move_component("Block-1", position=[30, 0, 0])
+    moved = decode_mesh(_viewport_mesh())
+    assert len(calls) == 3
+    assert min(x for f in moved["faces"] for x in f["v"][::3]) == pytest.approx(30)
+
+
 def test_binary_payload_is_smaller_than_json():
     mesh = _part()
     raw = json.dumps(mesh, separators=(",", ":")).encode("utf-8")

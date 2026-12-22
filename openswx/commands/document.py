@@ -59,7 +59,7 @@ def new_part(name: str | None = None) -> dict:
 
 
 @command(category="document")
-def open_part(path: str, history: bool = True) -> dict:
+def open_part(path: str, history: bool = True, include_volume: bool = True) -> dict:
     """Open a document. .oswprt/.oswasm open natively; .step/.stp/.brep, IGES, Parasolid .x_t/.x_b, meshes
     (.stl, .3mf), FreeCAD .FCStd and formats added by plugins (list_file_formats) are imported as a base
     feature. .sldprt: with history (default) the feature tree is rebuilt as editable openswx features, checked
@@ -76,25 +76,26 @@ def open_part(path: str, history: bool = True) -> dict:
     falls back (a .sldprt whose history was asked for but not rebuilt, an .sldasm with components left out, an
     .oswasm whose part files are missing) the result has a "warning" saying what is missing. An .oswprt/.oswasm
     saved by a newer openswx, or one this user cannot write, opens view only (get_model's view_only says why):
-    edits are refused, and save_part needs a path (it saves a copy)."""
+    edits are refused, and save_part needs a path (it saves a copy). For display, set include_volume to
+    false to omit an uncached volume_mm3 from a part summary."""
     p = Path(path)
     if not p.exists():
         raise FileNotFoundError(path)
     APP.drop_throwaway()  # (an untouched Part1 made on demand gives way to the opened document)
-    res = _open(p, history)  # (a file from which nothing opens raises: an open that succeeds made a document)
+    res = _open(p, history, include_volume)  # (a file from which nothing opens raises: an open that succeeds made a document)
     from openswx.system import recent
     recent.add(p)
     return res
 
 
-def _open(p: Path, history: bool) -> dict:
+def _open(p: Path, history: bool, include_volume: bool = True) -> dict:
     ext = p.suffix.lower()
     if ext == ".oswprt":
         doc = PartDocument.open(str(p), newer_ok=True)
         doc.view_only = _local_view_only(p, doc)
         APP.documents[doc.name] = doc
         APP.active = doc.name
-        return doc.summary()
+        return doc.summary(include_volume=include_volume)
     from openswx.exchange import formats
     fmt = formats.by_extension(ext)
     if fmt is None or not fmt.open:
@@ -108,7 +109,7 @@ def _open(p: Path, history: bool) -> dict:
             APP.documents.pop(doc.name, None)  # (no empty part left behind by a file that would not read)
             APP.active = next(iter(APP.documents), None)
             raise
-        return doc.summary()
+        return doc.summary(include_volume=include_volume)
     if ext == ".oswdrw":  # a drawing document: open (or reuse) its model, then show the drawing
         data = json.loads(p.read_text(encoding="utf-8"))
         from openswx.exchange import migrate
@@ -229,7 +230,7 @@ def _open(p: Path, history: bool) -> dict:
                 doc._undo.clear()
                 doc.path, doc.dirty = None, False
                 _sw_properties(doc, info)
-                return {"model": doc.summary(),
+                return {"model": doc.summary(include_volume=include_volume),
                         "geometry": "feature history rebuilt from the file (editable)" + (
                             f" up to {report['partial']['feature']}; the stored body stands in for the rest"
                             if (report.get("partial") or {}).get("feature") else
@@ -261,7 +262,7 @@ def _open(p: Path, history: bool) -> dict:
                     # and after it is saved: the warning below is only seen once)
                     feat["params"]["history_not_rebuilt"] = history_error
                 _sw_properties(doc, info)
-                res = {"model": doc.summary(), "geometry": "read natively from the embedded Parasolid data",
+                res = {"model": doc.summary(include_volume=include_volume), "geometry": "read natively from the embedded Parasolid data",
                        "notes": feat["params"].get("notes", []) + ([f"feature history not rebuilt: {history_error}"]
                                                                    if history_error else []),
                        "solidworks_file": {k: v for k, v in info.items() if k != "streams"}}
@@ -434,14 +435,20 @@ def list_documents() -> dict:
         for n, d in APP.documents.items()]}
 
 
+def _summary(doc, include_volume: bool) -> dict:
+    return doc.summary(include_volume=include_volume) if isinstance(doc, PartDocument) else doc.summary()
+
+
 @command(category="document")
-def activate_document(name: str) -> dict:
+def activate_document(name: str, include_volume: bool = True) -> dict:
     """Make an open document the active one (its tab in the window): the one later commands act on. `name` is a
-    document name from list_documents, e.g. a part to edit, then the assembly it is in. Returns its summary."""
+    document name from list_documents, e.g. a part to edit, then the assembly it is in. Returns its summary.
+    Set include_volume to false for display to omit an uncached part volume_mm3."""
     if name not in APP.documents:
         raise DocumentError(f"no open document {name!r}")
+    summary = _summary(APP.documents[name], include_volume)
     APP.active = name
-    return APP.active_doc.summary()
+    return summary
 
 
 @command(category="document")
@@ -538,15 +545,16 @@ def list_file_formats() -> dict:
 
 
 @command(mutates=False, category="query")
-def get_model() -> dict:
+def get_model(include_volume: bool = True) -> dict:
     """Summary of the active document. Parts: FeatureManager tree (with status/errors), rollback, bodies,
     volume, configurations. Assemblies (kind='assembly'): components with positions/DOF and mates. A cloud part
     (live collaboration) also has cloud_document_id: its document id, the key of its entry in collab_status.
     view_only: null, or why the document can only be looked at ({"reason": "viewer" | "read_only" | "newer_format"
     | "held" | "read_only_file", "message": the words the page's banner shows}); its edits are refused with them.
     open_marks: spots the user circled for you that are not dealt with yet (see list_marks).
-    reference_photos: ids of the photos to model from (list_reference_photos)."""
-    out = APP.active_doc.summary()
+    reference_photos: ids of the photos to model from (list_reference_photos).
+    Set include_volume to false for display to omit an uncached part volume_mm3."""
+    out = _summary(APP.active_doc, include_volume)
     out["view_only"] = _S.view_only(APP.active_doc)
     c = getattr(APP.active_doc, "_collab", None)
     if c is not None and not c.closed:

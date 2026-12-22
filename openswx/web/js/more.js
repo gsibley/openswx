@@ -1060,7 +1060,7 @@ const TUTORIALS = [
   { name: "Your first part: a plate with a hole", kind: "part", steps: [
     ["Features tab > Extruded Boss/Base, then pick the Top Plane in the tree.", (m) => has(m, "sketch")],
     ["Press R and drag a rectangle; Smart Dimension its sides if you like.", (m) => (m.features || []).some((f) => f.type === "sketch" && f.sketch_state)],
-    ["Exit Sketch (top-right corner), set the Depth and press OK.", (m) => has(m, "extrude") && (m.volume_mm3 || 0) > 0],
+    ["Exit Sketch (top-right corner), set the Depth and press OK.", (m) => has(m, "extrude") && (m.volume_mm3 ?? m.bodies) > 0],
     ["Click the top face, choose Sketch on the small toolbar, draw a circle (C).", (m) => (m.features || []).filter((f) => f.type === "sketch").length >= 2],
     ["Features > Extruded Cut, Through All, OK.", (m) => (m.features || []).some((f) => f.name.startsWith("Cut-Extrude"))],
     ["Pick an edge, Features > Fillet, set a radius, OK.", (m) => has(m, "fillet")],

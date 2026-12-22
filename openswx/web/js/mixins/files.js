@@ -38,7 +38,7 @@ const MIXIN = {
     await this.refresh();
     if (!res.ok) { this.toast(res.error, "err"); return false; }
     if (res.result?.warning) this.toast(res.result.warning, "warn");
-    this.vp.zoomFit();
+    this.vp.zoomFit(false);
     return true;
   },
 

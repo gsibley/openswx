@@ -1672,6 +1672,21 @@ class AssemblyDocument:
             raise DocumentError(f"unknown face {sel!r}") from None
         return {"component": cname, "face": face_ref(face, body)}
 
+    def mesh_key(self):
+        """Inputs of the display mesh, including edits made in another tab.
+
+        Local part bodies are immutable and replaced on rebuild. Keep the actual
+        shapes in the key so a recycled Python id cannot match an older frame.
+        """
+        if any(c.is_subassembly or (c.derived and c.derived.get("mirror")) for c in self.components):
+            return None  # these construct a fresh compound or reflected body on every call
+        parts = []
+        for c in self.components:
+            body = self._local_body(c, shown=True)
+            parts.append((c.name, body.wrapped if body is not None else None, c.envelope, c.speedpak,
+                          tuple(self.shown_pose(c)), tuple(self._explode_offset(c.name))))
+        return self.revision, getattr(self, "large_assembly_mode", False), parts
+
     def mesh(self) -> dict:
         lam = getattr(self, "large_assembly_mode", False)
         out = {"faces": [], "edges": [], "sketches": [], "planes": [], "revision": self.revision, "components": [],

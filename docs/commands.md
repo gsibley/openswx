@@ -50,10 +50,10 @@ Create a new, empty part document (like File > New > Part) and make it active; i
 ### `open_part`
 
 ```
-open_part(path: str, history: bool = True)
+open_part(path: str, history: bool = True, include_volume: bool = True)
 ```
 
-Open a document. .oswprt/.oswasm open natively; .step/.stp/.brep, IGES, Parasolid .x_t/.x_b, meshes (.stl, .3mf), FreeCAD .FCStd and formats added by plugins (list_file_formats) are imported as a base feature. .sldprt: with history (default) the feature tree is rebuilt as editable openswx features, checked against the file's embedded Parasolid body. A feature that cannot be rebuilt ends the editable history there (partial open): the features before it stay editable and the stored body comes in as one imported feature for the rest; feature_history.partial says where it stopped and why, and feature_history.notes why other features were imported or left out. When not even the first solid feature can be rebuilt, the stored body is imported as one feature. .sldasm: components (each part read natively) at their saved positions, with the common mates. Everything is read natively: openswx never uses SOLIDWORKS, installed or not. Rebuilding a .sldprt history can take a minute or two: started with start_job, the job's progress names the feature being rebuilt (feature N of M), and cancel_job stops the rebuild and opens the stored body as an imported part instead; reading the stored body or an assembly's components (component N of M) shows progress too. A file from which nothing can be opened is an error that says why. When the open falls back (a .sldprt whose history was asked for but not rebuilt, an .sldasm with components left out, an .oswasm whose part files are missing) the result has a "warning" saying what is missing. An .oswprt/.oswasm saved by a newer openswx, or one this user cannot write, opens view only (get_model's view_only says why): edits are refused, and save_part needs a path (it saves a copy).
+Open a document. .oswprt/.oswasm open natively; .step/.stp/.brep, IGES, Parasolid .x_t/.x_b, meshes (.stl, .3mf), FreeCAD .FCStd and formats added by plugins (list_file_formats) are imported as a base feature. .sldprt: with history (default) the feature tree is rebuilt as editable openswx features, checked against the file's embedded Parasolid body. A feature that cannot be rebuilt ends the editable history there (partial open): the features before it stay editable and the stored body comes in as one imported feature for the rest; feature_history.partial says where it stopped and why, and feature_history.notes why other features were imported or left out. When not even the first solid feature can be rebuilt, the stored body is imported as one feature. .sldasm: components (each part read natively) at their saved positions, with the common mates. Everything is read natively: openswx never uses SOLIDWORKS, installed or not. Rebuilding a .sldprt history can take a minute or two: started with start_job, the job's progress names the feature being rebuilt (feature N of M), and cancel_job stops the rebuild and opens the stored body as an imported part instead; reading the stored body or an assembly's components (component N of M) shows progress too. A file from which nothing can be opened is an error that says why. When the open falls back (a .sldprt whose history was asked for but not rebuilt, an .sldasm with components left out, an .oswasm whose part files are missing) the result has a "warning" saying what is missing. An .oswprt/.oswasm saved by a newer openswx, or one this user cannot write, opens view only (get_model's view_only says why): edits are refused, and save_part needs a path (it saves a copy). For display, set include_volume to false to omit an uncached volume_mm3 from a part summary.
 
 ### `save_part`
 
@@ -98,10 +98,10 @@ List the open documents and which one is active. Returns {"active": name, "docum
 ### `activate_document`
 
 ```
-activate_document(name: str)
+activate_document(name: str, include_volume: bool = True)
 ```
 
-Make an open document the active one (its tab in the window): the one later commands act on. `name` is a document name from list_documents, e.g. a part to edit, then the assembly it is in. Returns its summary.
+Make an open document the active one (its tab in the window): the one later commands act on. `name` is a document name from list_documents, e.g. a part to edit, then the assembly it is in. Returns its summary. Set include_volume to false for display to omit an uncached part volume_mm3.
 
 ### `close_document`
 
@@ -266,10 +266,10 @@ Delete a folder or file. Local ones go to the recycle bin (refused while the fil
 ### `files_open`
 
 ```
-files_open(root: str, key: str)
+files_open(root: str, key: str, include_volume: bool = True)
 ```
 
-Open a document of the file tree: a Local file as open_part does, a Cloud part as collab_open does (live collaboration). Returns {opened: path or document id, ...} with what that command returns.
+Open a document of the file tree: a Local file as open_part does, a Cloud part as collab_open does (live collaboration). Returns {opened: path or document id, ...} with what that command returns. For local parts set include_volume to false to omit an uncached volume_mm3 for display.
 
 ### `files_reveal` *(read-only)*
 
@@ -285,10 +285,10 @@ Show a Local file or folder in the system's file manager (Show in Explorer on Wi
 ### `get_model` *(read-only)*
 
 ```
-get_model()
+get_model(include_volume: bool = True)
 ```
 
-Summary of the active document. Parts: FeatureManager tree (with status/errors), rollback, bodies, volume, configurations. Assemblies (kind='assembly'): components with positions/DOF and mates. A cloud part (live collaboration) also has cloud_document_id: its document id, the key of its entry in collab_status. view_only: null, or why the document can only be looked at ({"reason": "viewer" | "read_only" | "newer_format" | "held" | "read_only_file", "message": the words the page's banner shows}); its edits are refused with them. open_marks: spots the user circled for you that are not dealt with yet (see list_marks). reference_photos: ids of the photos to model from (list_reference_photos).
+Summary of the active document. Parts: FeatureManager tree (with status/errors), rollback, bodies, volume, configurations. Assemblies (kind='assembly'): components with positions/DOF and mates. A cloud part (live collaboration) also has cloud_document_id: its document id, the key of its entry in collab_status. view_only: null, or why the document can only be looked at ({"reason": "viewer" | "read_only" | "newer_format" | "held" | "read_only_file", "message": the words the page's banner shows}); its edits are refused with them. open_marks: spots the user circled for you that are not dealt with yet (see list_marks). reference_photos: ids of the photos to model from (list_reference_photos). Set include_volume to false for display to omit an uncached part volume_mm3.
 
 ### `get_feature` *(read-only)*
 
@@ -2196,10 +2196,10 @@ Motion study > Save as animation: drive a distance/angle mate from start to end 
 ### `open_component`
 
 ```
-open_component(component: str)
+open_component(component: str, include_volume: bool = True)
 ```
 
-Open Part in its own tab from a local assembly. Give the full component name from get_model, including any subassembly path. Activates a linked open part or opens an independent copy of an embedded part in its local coordinates. Use edit_in_context to change the embedded part in the assembly. Returns the active part's summary.
+Open Part in its own tab from a local assembly. Give the full component name from get_model, including any subassembly path. Activates a linked open part or opens an independent copy of an embedded part in its local coordinates. Use edit_in_context to change the embedded part in the assembly. Returns the active part's summary. Set include_volume to false for display to omit volume_mm3 when it is not already cached.
 
 ### `edit_in_context`
 

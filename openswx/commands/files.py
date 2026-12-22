@@ -432,9 +432,10 @@ def files_delete(root: str, key: str) -> dict:
 
 
 @command(category="document")
-def files_open(root: str, key: str) -> dict:
+def files_open(root: str, key: str, include_volume: bool = True) -> dict:
     """Open a document of the file tree: a Local file as open_part does, a Cloud part as collab_open does (live
-    collaboration). Returns {opened: path or document id, ...} with what that command returns."""
+    collaboration). Returns {opened: path or document id, ...} with what that command returns.
+    For local parts set include_volume to false to omit an uncached volume_mm3 for display."""
     prov = _root(root)
     e = _run(prov.stat, key)
     if e.kind == "folder":
@@ -459,7 +460,7 @@ def files_open(root: str, key: str) -> dict:
         raise FileNotFoundError(str(path))
     confine("files_open", real)
     APP.drop_throwaway()
-    got = _open(path, True)
+    got = _open(path, True, include_volume)
     recent.add(path)
     return {"opened": e.key, "path": str(path), **got}
 

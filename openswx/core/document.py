@@ -1074,8 +1074,14 @@ class PartDocument:
             })
         return items
 
-    def summary(self) -> dict:
-        mp = mass_properties(self.body, self.material["density"])
+    def summary(self, *, include_volume: bool = True) -> dict:
+        # Exact integration of spline surfaces can take minutes. Tab navigation
+        # needs the body count, but never uses the volume.
+        mp = mass_properties(self.body, self.material["density"], cached_only=not include_volume)
+        if mp is not None:
+            geometry = {"bodies": mp["bodies"], "volume_mm3": round(mp["volume"], 6)}
+        else:
+            geometry = {"bodies": len(self.body.solids()) if self.body is not None else 0}
         return {
             "name": self.name, "path": self.path, "units": self.units, "material": self.material,
             "appearance": self.appearance, "properties": self.properties, "drawing": self.drawing, "study": self.study,
@@ -1091,7 +1097,7 @@ class PartDocument:
             "named_views": getattr(self, "named_views", {}), "pmi": getattr(self, "pmi", []),
             "render": getattr(self, "render", {}),
             **({"history_report": self.history_report} if getattr(self, "history_report", None) else {}),
-            "bodies": mp["bodies"], "volume_mm3": round(mp["volume"], 6),
+            **geometry,
             "errors": {k: v["error"] for k, v in self.state.items() if v.get("error")},
         }
 

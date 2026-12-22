@@ -341,11 +341,12 @@ def motion_export(mate: str, start: float, end: float, path: str, frames: int = 
 
 
 @command(category="assembly")
-def open_component(component: str) -> dict:
+def open_component(component: str, include_volume: bool = True) -> dict:
     """Open Part in its own tab from a local assembly. Give the full component name from get_model,
     including any subassembly path. Activates a linked open part or opens an independent copy of an
     embedded part in its local coordinates. Use edit_in_context to change the embedded part in the
-    assembly. Returns the active part's summary."""
+    assembly. Returns the active part's summary. Set include_volume to false for display to
+    omit volume_mm3 when it is not already cached."""
     import weakref
     asm = APP.asm
     c = asm.component(component)
@@ -355,7 +356,7 @@ def open_component(component: str) -> dict:
         raise DocumentError("select a part component")
     source = c.doc(asm.live_docs)
     if APP.documents.get(c.link) is source:
-        result = source.summary()
+        result = source.summary(include_volume=include_volume)
         APP.active = c.link
         return result
     if source.body is None:
@@ -363,7 +364,7 @@ def open_component(component: str) -> dict:
     for name, doc in APP.documents.items():
         origin = getattr(doc, "_component_source", None)
         if origin and origin() is source:
-            result = doc.summary()
+            result = doc.summary(include_volume=include_volume)
             APP.active = name
             return result
     # Edits in this tab must not mutate the component's cached document or
@@ -372,6 +373,8 @@ def open_component(component: str) -> dict:
     doc.newer_format = getattr(source, "newer_format", None)
     if doc.newer_format:
         doc.newer_source = c.part
+    # Share immutable shapes. load_dict copies the inputs and validates the cache keys on rebuild.
+    doc._rb_cache = source._rb_cache.copy()
     doc.load_dict(source.to_dict())
     doc._component_source = weakref.ref(source)
     base = f"{source.name} (copy)"
@@ -385,7 +388,7 @@ def open_component(component: str) -> dict:
         name = f"{base} {suffix}"
     doc.name = name
     doc.dirty = False
-    result = doc.summary()
+    result = doc.summary(include_volume=include_volume)
     APP.documents[name] = doc
     APP.active = name
     return result

@@ -225,15 +225,26 @@ def tessellate(shape: Shape | None, tol: float = 0.05, ang: float = 0.2) -> dict
 
 def _tessellate(shape: Shape, tol: float, ang: float) -> dict:
     import numpy as np
+    from nanocct.Bnd import Bnd_Box
     from nanocct.BRep import BRep_Tool
     from nanocct.BRepAdaptor import BRepAdaptor_Curve
+    from nanocct.BRepBndLib import BRepBndLib
     from nanocct.BRepMesh import BRepMesh_IncrementalMesh
+    from nanocct.BRepTools import BRepTools
     from nanocct.GCPnts import GCPnts_TangentialDeflection
     from nanocct.TopAbs import TopAbs_REVERSED
     from nanocct.TopLoc import TopLoc_Location
     out = {"faces": [], "edges": []}
-    bb = shape.bounding_box()
-    diag = bb.diagonal
+    # Only the display tolerance needs a scale here. Shape.bounding_box()
+    # clears OCCT's triangulation, including the mesh of an assembly occurrence
+    # that shares this part's geometry. Measure the exact bounds without clearing it.
+    box = Bnd_Box()
+    BRepBndLib.AddOptimal_s(shape.wrapped, box, False, False)
+    diag = 0.0 if box.IsVoid() else math.sqrt(box.SquareExtent())
+    # Retrying a partially meshed import with its old edge discretizations
+    # can stall OCCT's polygon splitting. Start those meshes from scratch.
+    if not BRepTools.Triangulation_s(shape.wrapped, math.inf):
+        BRepTools.Clean_s(shape.wrapped)
     tol = max(tol, diag * 1e-3) if diag > 0 else tol
     # the whole shape in one call (relative deflection, in parallel): meshing face by face re-meshed the
     # shared edges again and again

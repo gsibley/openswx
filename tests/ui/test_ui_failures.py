@@ -124,7 +124,7 @@ def test_a_new_name_keeps_the_sketch_open(app):
     app.evaluate("app.enterSketch('Sketch1')")
     app.wait_for_function("app.sk.active")
     app.evaluate("""(async () => { const api = app.api.bind(app); // (the state as after a rename)
-        app.api = async (p, b) => { const r = await api(p, b); if (p === '/api/state') { const was = r.model.name;
+        app.api = async (p, b) => { const r = await api(p, b); if (p.split('?')[0] === '/api/state') { const was = r.model.name;
             r.model.name = 'Renamed'; r.documents.documents.find((d) => d.name === was).name = 'Renamed'; } return r; };
         await app.refreshOnce(); app.api = api; })()""")
     assert app.evaluate("app.model.name === 'Renamed' && !!app.sk.active")

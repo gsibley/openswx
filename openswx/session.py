@@ -333,8 +333,8 @@ def command(mutates: bool = True, category: str = "general", mcp: bool = True, l
                 APP.running[threading.get_ident()] = (fn.__name__, time.time())
             watch = None  # a document without unsaved changes: did this command change it? (see _mark_dirty)
             if mutates and outer is None and not getattr(_TL, "preview", False) and \
-                    fn.__name__ not in ("recover_document", "discard_recovered") and \
-                    not fn.__name__.startswith("files_"):  # recovery and the file tree never edit the current doc
+                    fn.__name__ not in ("recover_document", "discard_recovered", "activate_document", "open_component") and \
+                    not fn.__name__.startswith("files_"):  # recovery, tab switches and file browsing never edit the current doc
                 watch = APP.documents.get(APP.active)
                 if watch is not None and getattr(getattr(watch, "_collab", None), "closed", True) is False:
                     watch = None  # (a cloud document: the server keeps it, it is never "unsaved")

@@ -94,6 +94,57 @@ def test_open_component_refuses_a_subassembly_without_switching_tabs():
     assert S.list_documents() == before
 
 
+def test_open_for_display_skips_integration_and_reuses_geometry(monkeypatch):
+    from fastapi.testclient import TestClient
+    from openswx.core.features import _base
+    from openswx.server.web_server import create_app
+
+    _close_all()
+    _plate()
+    S.new_assembly("Fixture")
+    S.insert_component("Plate")
+    c = S.APP.asm.components[0]
+    c.link = None
+    source = c.doc()
+    _base._MP_CACHE.clear()
+    with monkeypatch.context() as m:
+        def unexpected(*args):
+            pytest.fail("opening a tab should not integrate mass properties")
+
+        m.setattr(_base, "_mass_properties", unexpected)
+        m.setattr(S, "_fingerprint", lambda doc: pytest.fail("navigation serialized the current tab"))
+        with TestClient(create_app(mount_mcp=False, token=None), base_url="http://127.0.0.1:8765") as client:
+            result = client.post("/api/command", json={
+                "name": "open_component", "args": {"component": c.name, "include_volume": False},
+            }).json()["result"]
+            assert S.APP.doc.body is source.body and S.APP.doc.features is not source.features
+            state = client.get("/api/state?include_volume=false").json()
+            assert state["documents"]["active"] == result["name"]
+            assert state["model"]["bodies"] == 1 and "volume_mm3" not in state["model"]
+            assert client.get("/api/mesh.bin").content.startswith(b"OSWXMESH")
+            S.call("activate_document", {"name": "Fixture"})
+            S.call("activate_document", {"name": result["name"], "include_volume": False})
+    assert S.get_model()["volume_mm3"] == pytest.approx(40 * 20 * 5)
+    assert S.get_model(include_volume=False)["volume_mm3"] == pytest.approx(40 * 20 * 5)
+
+
+@pytest.mark.parametrize("command", ["open_part", "files_open"])
+def test_open_part_for_display_defers_mass_until_requested(tmp_path, monkeypatch, command):
+    from openswx.core.features import _base
+
+    _close_all()
+    _plate()
+    path = S.save_part(str(tmp_path / "Plate.oswprt"))["saved"]
+    _close_all()
+    with monkeypatch.context() as m:
+        m.setattr(_base, "_mass_properties", lambda *args: pytest.fail("unexpected mass integration"))
+        m.setenv("OPENSWX_DOCUMENTS", str(tmp_path))
+        args = {"path": path} if command == "open_part" else {"root": "local", "key": "Plate.oswprt"}
+        model = S.call(command, {**args, "include_volume": False})
+        assert model["bodies"] == 1 and "volume_mm3" not in model
+    assert S.call("get_model")["volume_mm3"] == pytest.approx(40 * 20 * 5)
+
+
 def test_saving_an_assembly_writes_each_part_to_its_own_file(tmp_path):
     _close_all()
     path = _assembly(tmp_path)

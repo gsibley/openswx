@@ -170,6 +170,9 @@ class App {
   // is usually quick (most opens) shows its toast only after JOB_TOAST_DELAY, so it does not flash.
   async commandOrJob(name, args = {}) {
     args = this.byLabel(args);
+    if (["open_part", "files_open", "open_component", "activate_document"].includes(name)) {
+      args = { include_volume: false, ...args };
+    }
     if (!LONG_JOBS.has(name)) return this.api("/api/command", { name, args });
     const started = await this.api("/api/command", { name: "start_job", args: { name, args } });
     if (!started.ok) return started;
@@ -238,7 +241,7 @@ class App {
   }
 
   async refreshOnce() {
-    const st = await this.api("/api/state");
+    const st = await this.api("/api/state?include_volume=false");
     const meshFresh = this.mesh && st.version === this.meshVersion && this.model && this.model.name === st.model.name;
     const mesh = meshFresh ? this.mesh : await this.fetchMesh();
     const was = this.model?.name, now = st.documents.documents, other = this.version >= 0 && was !== st.model.name // (not the same one, renamed)
@@ -269,7 +272,8 @@ class App {
     if (this.model.drawing_document && this.openedDrawingDoc !== this.model.drawing_document) { // a .oswdrw was opened: show it
       this.openedDrawingDoc = this.model.drawing_document; this.dwg.open();
     } else if (this.model.show_drawing) this.dwg.open(); // a SOLIDWORKS drawing was opened
-    if (first) requestAnimationFrame(() => { this.vp.resize(); this.vp.zoomFit(false); });
+    // Fit before the first render so a tab switch does not draw the whole scene twice.
+    if (first) { this.vp.resize(); this.vp.zoomFit(false); }
     this.renderViewOnly();
     this.collabApply();
     await this.loadPhotos();

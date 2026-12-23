@@ -8,6 +8,7 @@ formats or commands; files are migrated automatically and the change is listed h
 
 ### Fixed
 
+- Repeated parts share local display geometry across assembly placements.
 - Opening the home page while the collaboration client is loading can no longer interrupt the first event stream.
 - Assembly mass, centre of mass and inertia use each part’s density and assembled position, including in subassemblies.
 - Opening a part for display and switching tabs skip uncached part volume calculations.

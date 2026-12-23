@@ -77,7 +77,7 @@ def open_part(path: str, history: bool = True, include_volume: bool = True) -> d
     .oswasm whose part files are missing) the result has a "warning" saying what is missing. An .oswprt/.oswasm
     saved by a newer openswx, or one this user cannot write, opens view only (get_model's view_only says why):
     edits are refused, and save_part needs a path (it saves a copy). For display, set include_volume to
-    false to omit an uncached volume_mm3 from a part summary."""
+    false to skip uncached part volumes and assembly volume and body counts."""
     p = Path(path)
     if not p.exists():
         raise FileNotFoundError(path)
@@ -151,9 +151,9 @@ def _open(p: Path, history: bool, include_volume: bool = True) -> dict:
         APP.documents[asm.name] = asm
         APP.active = asm.name
         if missing:
-            return {**asm.summary(), "missing_files": missing,
+            return {**asm.summary(include_volume=include_volume), "missing_files": missing,
                     "warning": "these components' part files were not found; the copies stored in the assembly are used"}
-        return asm.summary()
+        return asm.summary(include_volume=include_volume)
     if ext == ".slddrw":  # a SOLIDWORKS drawing: open its model natively and recreate the sheets and views
         from openswx.exchange.sw_drawing import find_model, read_drawing
         drw = read_drawing(str(p))
@@ -435,21 +435,17 @@ def list_documents() -> dict:
         for n, d in APP.documents.items()]}
 
 
-def _summary(doc, include_volume: bool) -> dict:
-    return doc.summary(include_volume=include_volume) if isinstance(doc, PartDocument) else doc.summary()
-
-
 @command(category="document")
 def activate_document(name: str, include_volume: bool = True) -> dict:
     """Make an open document the active one (its tab in the window): the one later commands act on. `name` is a
     document name from list_documents, e.g. a part to edit, then the assembly it is in. Returns its summary.
-    Set include_volume to false for display to omit an uncached part volume_mm3."""
+    Set include_volume to false for display to skip uncached part volumes and assembly volume and body counts."""
     if name not in APP.documents:
         raise DocumentError(f"no open document {name!r}")
     d = APP.documents[name]
     if getattr(d, "kind", "part") == "assembly" and not d.cloud:
         d.follow_edits()
-    summary = _summary(d, include_volume)
+    summary = d.summary(include_volume=include_volume)
     APP.active = name
     return summary
 
@@ -560,8 +556,8 @@ def get_model(include_volume: bool = True) -> dict:
     | "held" | "read_only_file", "message": the words the page's banner shows}); its edits are refused with them.
     open_marks: spots the user circled for you that are not dealt with yet (see list_marks).
     reference_photos: ids of the photos to model from (list_reference_photos).
-    Set include_volume to false for display to omit an uncached part volume_mm3."""
-    out = _summary(APP.active_doc, include_volume)
+    Set include_volume to false for display to skip uncached part volumes and assembly volume and body counts."""
+    out = APP.active_doc.summary(include_volume=include_volume)
     out["view_only"] = _S.view_only(APP.active_doc)
     c = getattr(APP.active_doc, "_collab", None)
     if c is not None and not c.closed:

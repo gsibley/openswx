@@ -125,6 +125,13 @@ def name_faces(body, before, feature: str, sketches: list | None = None) -> dict
     if body is None:
         return {}
     faces = list(body.faces())
+    if before is None and not sketches:
+        # A first imported body has no old or sketch-derived face names to
+        # inherit. Every face belongs to the same spatially ordered group.
+        label = f"{feature}:face"
+        if len(faces) == 1:
+            return {hash(faces[0]): label}
+        return {hash(f): f"{label}#{i}" for i, f in enumerate(sorted(faces, key=_order_key))}
     old = labels_of(before) or {}
     by_key: dict = {}
     old_free = []  # (face, name) of old faces on freeform surfaces

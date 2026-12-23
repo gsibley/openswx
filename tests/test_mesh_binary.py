@@ -109,9 +109,9 @@ def test_assembly_frame_reused_across_tabs_until_linked_part_or_pose_changes(mon
     original = asm.mesh
     calls = []
 
-    def counted():
+    def counted(**kwargs):
         calls.append(1)
-        return original()
+        return original(**kwargs)
 
     monkeypatch.setattr(asm, "mesh", counted)
     frame = _viewport_mesh()
@@ -127,6 +127,42 @@ def test_assembly_frame_reused_across_tabs_until_linked_part_or_pose_changes(mon
     moved = decode_mesh(_viewport_mesh())
     assert len(calls) == 3
     assert min(x for f in moved["faces"] for x in f["v"][::3]) == pytest.approx(30)
+
+
+def test_repeated_embedded_assembly_reuses_local_geometry(tmp_path):
+    from build123d import Box
+    from openswx.core.features import encode_shape
+    from openswx.server.web_server import _viewport_mesh
+
+    S.new_part("Block")
+    S.APP.doc.add_feature("import", {"brep": encode_shape(Box(10, 20, 5))}, name="Imported1")
+    S.new_assembly("Pair")
+    S.insert_component("Block")
+    S.insert_component("Block", position=[50, 0, 0], rotation_deg=[0, 0, 90])
+    data = S.APP.asm.to_dict()
+    for c in data["components"]:
+        c["link"] = None
+    path = tmp_path / "Pair.oswasm"
+    path.write_text(json.dumps(data))
+
+    def reopen():
+        S.call("close_document", {"name": "Pair"})
+        model = S.call("open_part", {"path": str(path), "include_volume": False})
+        assert "volume_mm3" not in model and "bodies" not in model
+        return S.APP.asm
+
+    first = reopen()
+    frame = _viewport_mesh()
+    mesh = decode_mesh(frame)
+    _same(mesh, S.get_mesh())
+    assert len(mesh["faces"]) == 12 and len(mesh["edges"]) == 24
+    assert max(x for f in mesh["faces"] for x in f["v"][::3]) == pytest.approx(60)
+    assert first.components[0].doc().body is first.components[1].doc().body
+    assert S.get_model()["volume_mm3"] == pytest.approx(2 * 10 * 20 * 5)
+
+    first.components[0].doc().edit_feature("Imported1", {"brep": encode_shape(Box(10, 20, 12))})
+    assert S.get_model()["volume_mm3"] == pytest.approx(3400)
+    assert first.components[1].doc().body.volume == pytest.approx(1000)
 
 
 def test_binary_payload_is_smaller_than_json():

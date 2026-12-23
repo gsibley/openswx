@@ -68,7 +68,7 @@ def _viewport_mesh() -> bytes:
         cached = getattr(doc, "_packed_mesh", None)
         if key is not None and cached and cached[0] == key:
             return cached[1]
-        mesh = S.get_mesh()
+        mesh = doc.mesh(arrays=True) if key is not None else S.get_mesh()
     data = encode_mesh(mesh)
     # Publish the bytes together with the key captured under the lock. A subsequent edit
     # changes that key, even if it happened while the bytes were being packed.

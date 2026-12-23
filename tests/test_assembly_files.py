@@ -120,7 +120,8 @@ def test_open_component_for_display_follows_its_file_without_integrating(tmp_pat
         assert "volume_mm3" not in part
     S.edit_feature(_extrude(), {"depth": 10})
     model = S.call("activate_document", {"name": "Asm", "include_volume": False})
-    assert model["volume_mm3"] == pytest.approx(40 * 20 * 10 + PIN)
+    assert "volume_mm3" not in model
+    assert S.get_model()["volume_mm3"] == pytest.approx(40 * 20 * 10 + PIN)
 
 
 def test_closing_an_opened_component_without_saving_drops_its_edits(tmp_path):

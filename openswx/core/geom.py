@@ -218,11 +218,18 @@ def tessellate(shape: Shape | None, tol: float = 0.05, ang: float = 0.2) -> dict
     out = {"faces": [], "edges": []}
     if shape is None:
         return out
+    mesh = tessellate_arrays(shape, tol, ang)
+    return {"faces": [dict(f, v=f["v"].round(5).ravel().tolist(), t=f["t"].tolist()) for f in mesh["faces"]],
+            "edges": [dict(e, p=e["p"].round(5).ravel().tolist()) for e in mesh["edges"]]}
+
+
+def tessellate_arrays(shape: Shape, tol: float, ang: float) -> dict:
+    """Shared local mesh. Keep unrounded coordinate arrays for placement of assembly instances."""
     key = (hash(shape), str(shape.wrapped.Location().Transformation().TranslationPart().Coord()), tol, ang)
     hit = _TESS_CACHE.pop(key, None)
-    if hit is None or not hit[0].IsSame(shape.wrapped):
+    if hit is None or not hit[0].IsEqual(shape.wrapped):
         made = _tessellate(shape, tol, ang)
-        size = sum(len(f["v"]) + len(f["t"]) for f in made["faces"]) + sum(len(e["p"]) for e in made["edges"])
+        size = sum(f["v"].size + f["t"].size for f in made["faces"]) + sum(e["p"].size for e in made["edges"])
         hit = (shape.wrapped, made, size)
         total = size + sum(h[2] for h in list(_TESS_CACHE.values()))
         for old in list(_TESS_CACHE):  # (by size, not number: an assembly has a mesh for each of its components)
@@ -230,8 +237,7 @@ def tessellate(shape: Shape | None, tol: float = 0.05, ang: float = 0.2) -> dict
                 break
             total -= _TESS_CACHE.pop(old, (None, None, 0))[2]
     _TESS_CACHE[key] = hit
-    m = hit[1]
-    return {"faces": [dict(f) for f in m["faces"]], "edges": [dict(e) for e in m["edges"]]}
+    return hit[1]
 
 
 def _nodes(poly) -> tuple:
@@ -272,11 +278,14 @@ def _tessellate(shape: Shape, tol: float, ang: float) -> dict:
     from nanocct.TopAbs import TopAbs_REVERSED
     from nanocct.TopLoc import TopLoc_Location
     out = {"faces": [], "edges": []}
-    # Only the display tolerance needs a scale here. Shape.bounding_box()
-    # clears OCCT's triangulation, including the mesh of an assembly occurrence
-    # that shares this part's geometry. Measure the exact bounds without clearing it.
+    # Only a scale for display tolerance is needed. Vertex extents are a lower
+    # bound, so curved surfaces keep at least the requested detail. Computing
+    # exact spline extrema here can cost more than meshing the entire model.
     box = Bnd_Box()
-    BRepBndLib.AddOptimal_s(shape.wrapped, box, False, False)
+    for vertex in shape.vertices():
+        box.Add(BRep_Tool.Pnt_s(vertex.wrapped))
+    if box.IsVoid() or box.SquareExtent() < 1e-12:
+        BRepBndLib.AddOptimal_s(shape.wrapped, box, True, False)
     diag = 0.0 if box.IsVoid() else math.sqrt(box.SquareExtent())
     # Retrying a partially meshed import with its old edge discretizations
     # can stall OCCT's polygon splitting. Start those meshes from scratch.
@@ -302,23 +311,25 @@ def _tessellate(shape: Shape, tol: float, ang: float) -> dict:
                                      for r in (1, 2, 3)])
             if f.wrapped.Orientation() == TopAbs_REVERSED:
                 t = t[:, [0, 2, 1]]
-        out["faces"].append({"id": f"Face{i}", "type": geom_name(f), "v": np.round(v, 5).ravel().tolist(),
-                             "t": t.ravel().tolist()})
+        out["faces"].append({"id": f"Face{i}", "type": geom_name(f), "v": v,
+                             "t": t.ravel().astype(np.uint32)})
     defl = max(diag * 5e-4, 1e-4)
     for i, e in enumerate(shape.edges()):
         if geom_name(e) == "line":
-            a, b = e.position_at(0), e.position_at(1)
-            pts = np.array([(a.X, a.Y, a.Z), (b.X, b.Y, b.Z)])
+            line = BRepAdaptor_Curve(e.wrapped)
+            pts = np.array([line.Value(line.FirstParameter()).XYZ().Coord(), line.Value(line.LastParameter()).XYZ().Coord()])
+            if e.wrapped.Orientation() == TopAbs_REVERSED:
+                pts = pts[::-1]
         else:  # points spaced by turning angle and sag, not a fixed 48
             try:
                 d = GCPnts_TangentialDeflection(BRepAdaptor_Curve(e.wrapped), 0.12, defl, 2)
-                pts = np.array([(d.Value(k).X(), d.Value(k).Y(), d.Value(k).Z()) for k in range(1, d.NbPoints() + 1)])
+                pts = np.array([d.Value(k).XYZ().Coord() for k in range(1, d.NbPoints() + 1)])
             except Exception:  # noqa: BLE001 - an edge the sampler cannot take: fixed samples, as before
                 pts = None
             if pts is None or len(pts) < 2:
                 q = [e.position_at(t / 47) for t in range(48)]
                 pts = np.array([(p.X, p.Y, p.Z) for p in q])
-        out["edges"].append({"id": f"Edge{i}", "p": np.round(pts, 5).ravel().tolist()})
+        out["edges"].append({"id": f"Edge{i}", "p": pts})
     return out
 
 

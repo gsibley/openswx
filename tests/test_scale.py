@@ -193,7 +193,7 @@ def extent(f: dict) -> tuple:
     return [v.min(axis=0), v.max(axis=0)], np.linalg.norm(np.cross(v[t[:, 1]] - v[t[:, 0]], v[t[:, 2]] - v[t[:, 0]]), axis=1).sum() / 2
 
 
-def test_moving_one_component_meshes_one_component(count):
+def test_moving_one_component_reuses_its_local_mesh(count):
     asm = assembly(24)
     S.get_mesh()
     calls = count(geom, "_tessellate")
@@ -201,7 +201,12 @@ def test_moving_one_component_meshes_one_component(count):
     assert len(calls) == 0
     S.move_component("Bar-3", position=[5, 80, 5], rotation_deg=[0, 0, 40])
     moved = S.get_mesh()
-    assert len(calls) == 1
+    assert not calls  # a rigid placement only transforms the local coordinates
+    vertices = [f["v"] for f in moved["faces"] if f["component"] == "Bar-3"]
+    assert min(min(v[1::3]) for v in vertices) == pytest.approx(80)
+    # The Top sketch spans negative Z and the rotation about Z preserves it.
+    assert min(min(v[2::3]) for v in vertices) == pytest.approx(5 - SIZES["Bar"][1])
+    assert max(max(v[2::3]) for v in vertices) == pytest.approx(5)
     S.undo()  # (new component objects, the same bodies)
     S.get_mesh()
     assert len(calls) <= 2

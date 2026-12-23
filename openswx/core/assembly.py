@@ -25,7 +25,7 @@ from scipy.spatial.transform import Rotation
 from openswx.collab.ids import new_id  # (stdlib only: core does not need the collaboration extra)
 from openswx.core.document import FORMAT as PART_FORMAT
 from openswx.core.document import DocumentError, PartDocument
-from openswx.core.geom import defeature_shape, face_normal, face_ref, resolve_face, tessellate
+from openswx.core.geom import defeature_shape, face_normal, face_ref, resolve_face, tessellate_arrays
 
 from openswx.system import snapshots  # noqa: E402
 
@@ -1804,11 +1804,10 @@ class AssemblyDocument:
         from openswx.core.features._base import assembly_mass_properties
         return assembly_mass_properties(self._mass_shapes())
 
-    def summary(self) -> dict:
-        # mass properties integrate every component: reuse them while nothing has moved or changed
-        key = (self.revision, tuple(tuple(np.round(c.x, 9)) for c in self.components),
-               tuple(id(c.part) for c in self.components),
-               self._followed())
+    def _geometry_summary(self) -> dict:
+        # Mass properties integrate every component. The viewport only needs the component tree.
+        key = (self.revision, tuple((tuple(np.round(c.x, 9)), id(c.part), c.doc(self.live_docs).revision)
+                                    for c in self.components), self._followed())
         cached = getattr(self, "_mp_cache", None)
         if cached and cached[0] == key:
             mp = cached[1]
@@ -1835,6 +1834,10 @@ class AssemblyDocument:
             self._volumes = volumes
             mp = {"volume": vol, "bodies": nb}
             self._mp_cache = (key, mp)
+        return {"volume_mm3": round(mp["volume"], 6), "bodies": mp["bodies"]}
+
+    def summary(self, *, include_volume: bool = True) -> dict:
+        geometry = self._geometry_summary() if include_volume else {}
         coll = getattr(self, "_collab", None) if self.cloud else None
         marks = coll.update_marks() if coll is not None and hasattr(coll, "update_marks") else None
         cloud = {} if marks is None else {"cloud_updates": coll.cloud_banner()}
@@ -1857,7 +1860,7 @@ class AssemblyDocument:
                 + [{"id": m.get("id") if isinstance(m, dict) else None, "name": self.bad_mate_name(i, m),
                     "type": m.get("type") if isinstance(m, dict) and isinstance(m.get("type"), str) else None,
                     "error": True, "malformed": True} for i, m in getattr(self, "_bad_mates", [])],
-                "state": self.status.get("state"), "volume_mm3": round(mp["volume"], 6), "bodies": mp["bodies"],
+                "state": self.status.get("state"), **geometry,
                 "errors": {m: "mate not satisfied" for m in self.status.get("failing", [])},
                 "features": [], "material": {"name": None, "density": 1000.0}, "units": "mm", "rollback": None,
                 "configurations": list(self.configurations), "active_config": self.active_config,
@@ -1945,25 +1948,39 @@ class AssemblyDocument:
                           tuple(self.shown_pose(c)), tuple(self._explode_offset(c.name))))
         return self.revision, getattr(self, "large_assembly_mode", False), parts
 
-    def mesh(self) -> dict:
+    def mesh(self, *, arrays: bool = False) -> dict:
         lam = getattr(self, "large_assembly_mode", False)
         out = {"faces": [], "edges": [], "sketches": [], "planes": [], "revision": self.revision, "components": [],
                "large_assembly_mode": lam}
-        for c, shape in self.world_shapes():
-            if c.speedpak:  # the simplified (defeatured) body stands in for the part on screen
-                shape = self.speedpak_body(c, shown=True).moved(c.location(self.shown_pose(c)))
-            # Large Assembly Mode: a coarser tessellation and no edges, for speed
-            m = tessellate(shape, tol=0.5 if lam else 0.05, ang=0.6 if lam else 0.2)
-            for f in m["faces"]:
-                f["id"] = f"{c.name}/{f['id']}"
-                f["component"] = c.name
+        tol, ang = (0.5, 0.6) if lam else (0.05, 0.2)
+        meshes = {}
+        for c in self.components:
+            body = self._local_body(c, shown=True)
+            if body is None:
+                continue
+            if c.speedpak:
+                body = self.speedpak_body(c, shown=True)
+            if body not in meshes:
+                meshes[body] = tessellate_arrays(body, tol, ang)
+            local = meshes[body]
+            # Place points before rounding, keeping topology and picking in the same order.
+            rotation, translation = c.matrix(self.shown_pose(c))
+            if not c.speedpak:
+                translation = translation + self._explode_offset(c.name)
+
+            def placed(points):
+                return (points @ rotation.T + translation).round(5).ravel()
+
+            for f in local["faces"]:
+                vertices = placed(f["v"])
+                face = dict(f, id=f"{c.name}/{f['id']}", component=c.name,
+                            v=vertices if arrays else vertices.tolist(), t=f["t"] if arrays else f["t"].tolist())
                 if c.envelope:
-                    f["envelope"] = True
-            for e in m["edges"]:
-                e["id"] = f"{c.name}/{e['id']}"
-            out["faces"] += m["faces"]
+                    face["envelope"] = True
+                out["faces"].append(face)
             if not lam:
-                out["edges"] += m["edges"]
+                for e in local["edges"]:
+                    out["edges"].append(dict(e, id=f"{c.name}/{e['id']}", p=placed(e["p"]).tolist()))
         return out
 
     def speedpak_body(self, c, shown: bool = False):

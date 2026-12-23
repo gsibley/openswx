@@ -18,14 +18,19 @@ const MIXIN = {
     this.loadFileFormats();
     fi.onchange = async () => {
       const f = fi.files[0]; if (!f) return;
-      const buf = new Uint8Array(await f.arrayBuffer()); let bin = ""; for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
-      // Open: the file is staged on the server, then opened as a job (a SOLIDWORKS history rebuild shows its progress)
       const open = this.fileMode !== "import";
-      const res = await this.api("/api/upload", { filename: f.name, data: btoa(bin), mode: open ? "stage" : this.fileMode });
-      fi.value = "";
-      if (!res.ok) return this.toast(res.error, "err");
-      if (open) return this.openPath(res.result.path);
-      await this.refresh(); this.vp.zoomFit();
+      try {
+        const response = await fetch(`/api/upload?mode=${open ? "stage" : "import"}`, {
+          method: "POST", body: f,
+          headers: { "Content-Type": "application/octet-stream", "X-OpenSWX-Filename": encodeURIComponent(f.name) },
+        });
+        const res = await response.json();
+        if (!res.ok) return this.toast(res.error, "err");
+        if (open) return await this.openPath(res.result.path);
+        await this.refresh(); this.vp.zoomFit();
+      } catch (err) {
+        this.toast(String(err?.message || err), "err");
+      } finally { fi.value = ""; }
     };
   },
 

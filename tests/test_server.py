@@ -175,3 +175,22 @@ def test_presence_checks_arguments_and_keeps_error_details_in_the_log(monkeypatc
                                                           "draft": {"kind": "sketch"}}})
         assert r.json() == {"ok": True, "result": {"sent": True}}
         assert sent == [("presence", {"pointer": {"point": [1, 2, 3]}, "tool": "fillet"}), ("draft", {"kind": "sketch"})]
+
+
+def test_interrupted_upload_removes_staged_bytes(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from openswx.server import web_server
+
+    app = create_app(mount_mcp=False, token=None)
+    upload = next(r.endpoint for r in app.routes if r.path == "/api/upload")
+    monkeypatch.setattr(web_server.tempfile, "tempdir", str(tmp_path))
+
+    async def interrupted():
+        yield b"first chunk"
+        assert len(list(tmp_path.glob("*/frame.step"))) == 1
+        raise OSError("upload interrupted")
+
+    request = SimpleNamespace(stream=interrupted, query_params={},
+                              headers={"content-type": "application/octet-stream", "x-openswx-filename": "frame.step"})
+    assert asyncio.run(upload(request)).status_code == 500
+    assert list(tmp_path.iterdir()) == []

@@ -286,22 +286,39 @@ def create_app(mount_mcp: bool = True, token: str | None = "auto", host: str = "
 
     @app.post("/api/upload")
     async def upload(req: Request):
-        """Open/import a file sent by the browser: {"filename": ..., "data": base64, "mode": "open" | "import" |
-        "stage"}. "stage" only stores it and returns {"path": ...}: the page then opens it as a job, so a long open
-        (a SOLIDWORKS history rebuild) shows its progress."""
-        body = await req.json()
+        """Stage a browser File directly from the request stream. JSON clients send filename, base64
+        data and mode in the body. Staging returns the path so the UI can open it as a job."""
+        binary = req.headers.get("content-type", "").split(";")[0].strip().lower() == "application/octet-stream"
+        tmp = None
+        staged = False
         try:
-            content = base64.b64decode(body["data"])
-            tmp = _temp_path(str(body.get("filename") or ""), "upload")
-            tmp.write_bytes(content)
+            if binary:
+                from urllib.parse import unquote
+                tmp = _temp_path(unquote(req.headers["x-openswx-filename"]), "upload")
+                mode = req.query_params.get("mode", "stage")
+                with tmp.open("wb") as stream:
+                    async for chunk in req.stream():
+                        await asyncio.to_thread(stream.write, chunk)
+            else:
+                body = await req.json()
+                content = base64.b64decode(body["data"])
+                tmp = _temp_path(str(body.get("filename") or ""), "upload")
+                tmp.write_bytes(content)
+                mode = body.get("mode")
+            staged = True
         except (KeyError, TypeError, ValueError):
             return JSONResponse({"ok": False, "error": "the file did not arrive whole; try again"}, status_code=400)
-        except OSError as exc:  # (a full disk, say)
+        except OSError as exc:
             from openswx.system import safefile
             return JSONResponse({"ok": False, "error": safefile.why(exc)}, status_code=500)
-        if body.get("mode") == "stage":
+        finally:
+            if tmp is not None and not staged:
+                with contextlib.suppress(OSError):
+                    tmp.unlink(missing_ok=True)
+                    tmp.parent.rmdir()
+        if mode == "stage":
             return {"ok": True, "result": {"path": str(tmp)}}
-        cmd = "import_file" if body.get("mode") == "import" else "open_part"
+        cmd = "import_file" if mode == "import" else "open_part"
         try:
             result = await asyncio.to_thread(S.call, cmd, {"path": str(tmp)}, "ui")  # (the user's own Open, not an agent)
         except S.CommandError as exc:

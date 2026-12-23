@@ -67,6 +67,24 @@ def test_cross_site_requests_are_refused_even_with_the_token():
         assert ok.status_code == 200
 
 
+def test_binary_upload_requires_filename_and_normal_access_checks(tmp_path, monkeypatch):
+    from pathlib import Path
+    from openswx.server import web_server
+
+    monkeypatch.setattr(web_server.tempfile, "tempdir", str(tmp_path))
+    binary = {"Content-Type": "application/octet-stream", "X-OpenSWX-Filename": "frame%20a.oswasm"}
+    auth = {**binary, "Authorization": f"Bearer {TOKEN}"}
+    with client() as c:
+        assert c.post("/api/upload", headers=binary).status_code == 401
+        assert c.post("/api/upload", headers={**auth, "Origin": "https://example.org"}).status_code == 403
+        assert c.post("/api/command", headers=auth).status_code == 415
+        assert c.post("/api/upload", headers={"Content-Type": "application/octet-stream"}).status_code == 415
+        data = b"\x00\xff" * 100_000
+        result = c.post("/api/upload?mode=stage", headers=auth, content=data).json()
+        staged = Path(result["result"]["path"])
+        assert staged.name == "frame a.oswasm" and staged.read_bytes() == data
+
+
 def test_host_header_must_name_this_computer():
     auth = {"Authorization": f"Bearer {TOKEN}"}
     with client(base="http://attacker.example:8765") as c:  # DNS rebinding: a foreign name resolving to 127.0.0.1

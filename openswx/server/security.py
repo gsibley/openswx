@@ -6,7 +6,8 @@ page or from an agent the user connected:
 - Host: on a loopback server the Host header must name loopback (stops DNS rebinding).
 - Origin / Sec-Fetch-Site: a request a browser marks as coming from another site, or from another port of
   this machine, is refused (stops pages in the user's browser from driving openswx).
-- Content type: POSTs to /api/ must be application/json, which a cross-site form cannot send.
+- Content type: POSTs to /api/ require JSON or a binary file upload with a filename header.
+  Cross-site forms cannot send either.
 - Token: /api/ and /mcp need the user's token - the cookie the page gets when it is opened through the link
   openswx prints (/?token=...), or an `Authorization: Bearer` header (agents).
 
@@ -130,8 +131,11 @@ class Guard:
         if headers.get("sec-fetch-site", "same-origin") not in ("same-origin", "none"):
             return await refuse(403, "request from another site refused")
         api = path.startswith("/api/")
-        if api and method == "POST" and headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
-            return await refuse(415, "POST bodies must be application/json")
+        if api and method == "POST":
+            media = headers.get("content-type", "").split(";")[0].strip().lower()
+            upload = path == "/api/upload" and media == "application/octet-stream" and headers.get("x-openswx-filename")
+            if media != "application/json" and not upload:
+                return await refuse(415, "expected JSON or a binary upload with X-OpenSWX-Filename")
         if self.token is None:
             return await self.app(scope, receive, send)
 

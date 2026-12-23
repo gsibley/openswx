@@ -129,11 +129,13 @@ def test_assembly_frame_reused_across_tabs_until_linked_part_or_pose_changes(mon
     assert min(x for f in moved["faces"] for x in f["v"][::3]) == pytest.approx(30)
 
 
-def test_repeated_embedded_assembly_reuses_local_geometry(tmp_path):
+def test_embedded_assembly_reopens_from_disk_and_invalidates(tmp_path, monkeypatch):
     from build123d import Box
     from openswx.core.features import encode_shape
     from openswx.server.web_server import _viewport_mesh
 
+    folder = tmp_path / "cache"
+    monkeypatch.setenv("OPENSWX_CACHE", str(folder))
     S.new_part("Block")
     S.APP.doc.add_feature("import", {"brep": encode_shape(Box(10, 20, 5))}, name="Imported1")
     S.new_assembly("Pair")
@@ -160,9 +162,31 @@ def test_repeated_embedded_assembly_reuses_local_geometry(tmp_path):
     assert first.components[0].doc().body is first.components[1].doc().body
     assert S.get_model()["volume_mm3"] == pytest.approx(2 * 10 * 20 * 5)
 
-    first.components[0].doc().edit_feature("Imported1", {"brep": encode_shape(Box(10, 20, 12))})
-    assert S.get_model()["volume_mm3"] == pytest.approx(3400)
-    assert first.components[1].doc().body.volume == pytest.approx(1000)
+    warm = reopen()
+    assert _viewport_mesh() == frame and all(c._doc is None for c in warm.components)
+    S.call("open_component", {"component": "Block-1", "include_volume": False})
+    S.call("activate_document", {"name": "Pair", "include_volume": False})
+    assert _viewport_mesh() == frame and warm.components[1]._doc is None
+    assert S.get_model()["volume_mm3"] == pytest.approx(2000)
+    warm.components[0].doc().edit_feature("Imported1", {"brep": encode_shape(Box(10, 20, 12))})
+    assert S.get_model()["volume_mm3"] == pytest.approx(10 * 20 * (5 + 12))
+    edited = decode_mesh(_viewport_mesh())
+    assert max(z for f in edited["faces"] for z in f["v"][2::3]) == pytest.approx(6)
+    assert warm.components[1].doc().body.volume == pytest.approx(1000)
+
+    entry, = folder.glob("assembly-mesh-*.bin")
+    entry.write_bytes(frame[:100])
+    repaired = reopen()
+    assert _viewport_mesh() == frame and entry.stat().st_size > len(frame)
+    repaired.components[1].x[3] = 70
+    moved = decode_mesh(_viewport_mesh())
+    assert max(x for f in moved["faces"] for x in f["v"][::3]) == pytest.approx(80)
+
+    data["components"][0]["part"]["features"][0]["params"]["brep"] = encode_shape(Box(10, 20, 8))
+    path.write_text(json.dumps(data))
+    reopen()
+    replaced = decode_mesh(_viewport_mesh())
+    assert max(z for f in replaced["faces"] for z in f["v"][2::3]) == pytest.approx(4)
 
 
 def test_binary_payload_is_smaller_than_json():

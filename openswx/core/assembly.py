@@ -27,7 +27,7 @@ from openswx.core.document import FORMAT as PART_FORMAT
 from openswx.core.document import DocumentError, PartDocument
 from openswx.core.geom import defeature_shape, face_normal, face_ref, resolve_face, tessellate_arrays
 
-from openswx.system import snapshots  # noqa: E402
+from openswx.system import cache, snapshots  # noqa: E402
 
 FORMAT = "openswx-assembly"
 
@@ -158,6 +158,7 @@ class Component:
         self.file: str | None = None  # the part's own file (.oswprt / .oswasm), when it has one; `part` is its copy
         self.missing = False  # its file was not found when the assembly was opened (the copy is used)
         self._doc = None
+        self._loaded_revision = None
         self._share: Component | None = None  # (share_state_docs: the component whose document this one uses)
         # a cloud component edited in context: the open cloud part document itself it shows (asmdoc follow); a cloud
         # component follows only that document, never whatever document has the tab name in `link`
@@ -219,6 +220,19 @@ class Component:
     def is_subassembly(self) -> bool:
         return isinstance(self.part, dict) and self.part.get("format") == FORMAT
 
+    def import_brep(self) -> str | None:
+        """The stored geometry of a single embedded import, for grouping repeated parts."""
+        if not isinstance(self.part, dict) or self.link or self.file or self.ref or self.is_subassembly or self.placeholder:
+            return None
+        features = self.part.get("features")
+        if not isinstance(features, list) or len(features) != 1 or not isinstance(features[0], dict):
+            return None
+        params = features[0].get("params")
+        if features[0].get("type") != "import" or not isinstance(params, dict):
+            return None
+        brep = params.get("brep")
+        return brep if isinstance(brep, str) else None
+
     def _shows(self, d) -> bool:
         return getattr(d, "body", None) is not None \
             and getattr(d, "kind", "part") == ("assembly" if self.is_subassembly else "part")
@@ -253,6 +267,7 @@ class Component:
                 if not self.is_subassembly:
                     _share_rebuild(self._doc, part)
                 self._doc.load_dict(part)
+            self._loaded_revision = self._doc.revision
         return self._doc
 
     def matrix(self, x=None):
@@ -415,6 +430,7 @@ class AssemblyDocument:
 
     def __init__(self, name: str = "Assem1"):
         self.name, self.path = name, None
+        self._file_display = None
         self.components: list[Component] = []
         self.mates: list[dict] = []
         self.status: dict = {}
@@ -642,6 +658,7 @@ class AssemblyDocument:
         self.journal = d.get("journal")
         self.name = d.get("name", self.name)
         self.mate_counter = d.get("mate_counter", len(d.get("mates", [])))
+        self._file_display = None
         self.components = [self._component_from(cd, cloud) for cd in d.get("components", [])]
         self.alternate_positions = d.get("alternate_positions", {})
         aap = d.get("active_alternate_position")
@@ -1935,12 +1952,42 @@ class AssemblyDocument:
             raise DocumentError(f"unknown face {sel!r}") from None
         return {"component": cname, "face": face_ref(face, body)}
 
+    def _embedded_key(self):
+        """Inputs of the original frame that can change without replacing the loaded file."""
+        if self.features or self.cloud or any(
+                c.link or c.file or c.ref or c.derived or c.is_subassembly or c.speedpak or
+                (c._doc is not None and c._doc.revision != c._loaded_revision) for c in self.components):
+            return None
+        return (self.revision, getattr(self, "large_assembly_mode", False),
+                tuple((c, id(c.part), c.name, c.envelope,
+                       tuple(self.shown_pose(c)), tuple(self._explode_offset(c.name)))
+                      for c in self.components))
+
+    def cache_source(self, raw: bytes) -> None:
+        """Cache assemblies of embedded imported bodies that depend only on file bytes."""
+        if not self.components or cache.folder() is None:
+            return
+        state = self._embedded_key()
+        if state is None:
+            return
+        if any(c.import_brep() is None for c in self.components):
+            return
+        # The mate solver can choose different positions on different platforms.
+        import nanocct
+        poses = [self.shown_pose(c).tolist() for c in self.components]
+        self._file_display = (state, cache.bytes_key(raw, nanocct.__version__, self.revision, poses))
+
     def mesh_key(self):
         """Inputs of the display mesh, including edits made in another tab.
 
         Local part bodies are immutable and replaced on rebuild. Keep the actual
         shapes in the key so a recycled Python id cannot match an older frame.
         """
+        if self._file_display:
+            state, digest = self._file_display
+            if state == self._embedded_key():
+                return digest
+            self._file_display = None
         parts = []
         for c in self.components:
             body = self._local_body(c, shown=True)

@@ -153,6 +153,7 @@ def _open(p: Path, history: bool, include_volume: bool = True) -> dict:
         if missing:
             return {**asm.summary(include_volume=include_volume), "missing_files": missing,
                     "warning": "these components' part files were not found; the copies stored in the assembly are used"}
+        asm.cache_source(raw)
         return asm.summary(include_volume=include_volume)
     if ext == ".slddrw":  # a SOLIDWORKS drawing: open its model natively and recreate the sheets and views
         from openswx.exchange.sw_drawing import find_model, read_drawing

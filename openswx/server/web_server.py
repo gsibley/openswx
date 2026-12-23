@@ -19,7 +19,8 @@ from fastapi.staticfiles import StaticFiles
 
 from openswx import session as S
 from openswx.icons import sprite as icon_sprite
-from openswx.server.mesh_binary import encode_mesh
+from openswx.server.mesh_binary import VERSION as MESH_VERSION, encode_mesh
+from openswx.system import cache
 
 _log = logging.getLogger("openswx.web")
 
@@ -68,8 +69,17 @@ def _viewport_mesh() -> bytes:
         cached = getattr(doc, "_packed_mesh", None)
         if key is not None and cached and cached[0] == key:
             return cached[1]
+        disk_key = key if isinstance(key, str) else None
+        kind = f"assembly-mesh-v{MESH_VERSION}"
+        if disk_key:
+            data = cache.get_bytes(kind, disk_key)
+            if data is not None:
+                doc._packed_mesh = (key, data)
+                return data
         mesh = doc.mesh(arrays=True) if key is not None else S.get_mesh()
     data = encode_mesh(mesh)
+    if disk_key:
+        cache.put_bytes(kind, disk_key, data)
     # Publish the bytes together with the key captured under the lock. A subsequent edit
     # changes that key, even if it happened while the bytes were being packed.
     if key is not None:

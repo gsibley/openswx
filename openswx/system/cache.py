@@ -1,6 +1,7 @@
 """Disk cache for work that depends only on a file's contents: the B-rep read from a SOLIDWORKS part and its
-rebuilt feature history. Opening the same file again (or the same part in another assembly) then takes moments
-instead of a full read or rebuild.
+rebuilt feature history, and display meshes for assemblies of embedded imports.
+Opening the same file again (or the same part in another assembly) then takes moments instead of a full read
+or rebuild.
 
 Entries are keyed by the file's bytes (SHA-256), what was asked of it (configuration, kind) and the code that
 produced them (openswx's version plus the reader modules' own bytes, so a changed reader never serves an old
@@ -114,6 +115,15 @@ def key(path: str, *what) -> str | None:
     return h.hexdigest()
 
 
+def bytes_key(data: bytes, *what) -> str | None:
+    """Key the exact bytes already read by the loader, even if the file is replaced during opening."""
+    if folder() is None:
+        return None
+    h = hashlib.sha256(data)
+    h.update(json.dumps([code_tag(), *what]).encode())
+    return h.hexdigest()
+
+
 def _path(kind: str, k: str | None, ext: str) -> Path | None:
     base = folder() if k else None
     return None if base is None else base / f"{kind}-{k}{ext}"
@@ -166,6 +176,33 @@ def put_json(kind: str, k: str | None, value) -> None:
         _write_atomic(p, json.dumps(value, separators=(",", ":")).encode())
         _maybe_prune(p.parent)
     except (OSError, TypeError, ValueError):
+        pass
+
+
+def get_bytes(kind: str, k: str | None) -> bytes | None:
+    p = _path(kind, k, ".bin")
+    if p is None:
+        return None
+    try:
+        with p.open("rb") as f:
+            checksum = f.read(32)
+            data = f.read()
+    except OSError:
+        return None
+    if hashlib.sha256(data).digest() != checksum:
+        return None
+    _touch(p)
+    return data
+
+
+def put_bytes(kind: str, k: str | None, data: bytes) -> None:
+    p = _path(kind, k, ".bin")
+    if p is None or len(data) > LIMIT:
+        return
+    try:
+        _write_atomic(p, hashlib.sha256(data).digest() + data)
+        _maybe_prune(p.parent)
+    except OSError:
         pass
 
 

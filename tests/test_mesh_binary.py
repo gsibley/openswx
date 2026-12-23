@@ -189,6 +189,37 @@ def test_embedded_assembly_reopens_from_disk_and_invalidates(tmp_path, monkeypat
     assert max(z for f in replaced["faces"] for z in f["v"][2::3]) == pytest.approx(4)
 
 
+def test_parallel_mesh_keeps_occurrences_and_matches_serial_placement(tmp_path, monkeypatch):
+    import os
+    from build123d import Box
+    from openswx.core import assembly
+    from openswx.core.features import encode_shape
+    from openswx.server.web_server import _viewport_mesh
+
+    monkeypatch.setenv("OPENSWX_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setattr(assembly, "_PARALLEL_MIN_PARTS", 2)
+    monkeypatch.setattr(assembly, "_PARALLEL_MIN_BYTES", 1)
+    monkeypatch.setattr(os, "cpu_count", lambda: 4)
+    S.new_assembly("Pair")
+    asm = S.APP.asm
+    for name, height in (("Tall", 10), ("Short", 4)):
+        part = assembly.PartDocument(name)
+        part.add_feature("import", {"brep": encode_shape(Box(2, 3, height))})
+        asm.insert(part, None, [height, 0, 0], [0, 0, 0], True)
+    data = asm.to_dict()
+    data["components"].append({**data["components"][0], "name": "Copy", "x": [0, 0, 0, 20, 0, 0]})
+    path = tmp_path / "Pair.oswasm"
+    path.write_text(json.dumps(data))
+    S.close_document("Pair")
+    S.call("open_part", {"path": str(path), "include_volume": False})
+    mesh = decode_mesh(_viewport_mesh())
+    assert len(mesh["faces"]) == 18
+    assert all(c._doc is None for c in S.APP.asm.components)
+    assert max(x for f in mesh["faces"] for x in f["v"][::3]) == pytest.approx(21)
+    assert max(z for f in mesh["faces"] for z in f["v"][2::3]) == pytest.approx(5)
+    _same(mesh, S.get_mesh())
+
+
 def test_binary_payload_is_smaller_than_json():
     mesh = _part()
     raw = json.dumps(mesh, separators=(",", ":")).encode("utf-8")

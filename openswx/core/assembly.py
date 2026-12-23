@@ -30,6 +30,8 @@ from openswx.core.geom import defeature_shape, face_normal, face_ref, resolve_fa
 from openswx.system import cache, snapshots  # noqa: E402
 
 FORMAT = "openswx-assembly"
+_PARALLEL_MIN_PARTS = 16
+_PARALLEL_MIN_BYTES = 32 * 1024**2
 
 
 def _file_name(name: str) -> str:
@@ -1995,21 +1997,59 @@ class AssemblyDocument:
                           tuple(self.shown_pose(c)), tuple(self._explode_offset(c.name))))
         return self.revision, getattr(self, "large_assembly_mode", False), parts
 
+    def _parallel_meshes(self, tol, ang):
+        """Mesh independent embedded imports on several cores on a large file's first display."""
+        if not self._file_display or self._file_display[0] != self._embedded_key():
+            return {}
+        import multiprocessing as mp
+        import os
+        from concurrent.futures import ProcessPoolExecutor
+        from concurrent.futures.process import BrokenProcessPool
+
+        workers = min(6, (os.cpu_count() or 1) // 2)
+        if workers < 2 or mp.current_process().daemon or mp.current_process().name != "MainProcess":
+            return {}
+        # Equal B-reps can have different feature settings. Share only identical saved parts.
+        groups = {}
+        for c in self.components:
+            brep = c.import_brep()
+            if brep is None:
+                continue
+            copies = groups.setdefault(brep, [])
+            if copies and c.part != copies[0].part:
+                continue
+            copies.append(c)
+        # Starting a fresh geometry kernel is expensive for small assemblies.
+        if len(groups) < _PARALLEL_MIN_PARTS or sum(map(len, groups)) < _PARALLEL_MIN_BYTES:
+            return {}
+        try:
+            with ProcessPoolExecutor(max_workers=min(workers, len(groups)), mp_context=mp.get_context("spawn")) as pool:
+                tasks = [(pool.submit(_import_mesh, groups[k][0].part, tol, ang), groups[k])
+                         for k in sorted(groups, key=len, reverse=True)]
+                return {c: job.result() for job, copies in tasks for c in copies}
+        except (BrokenProcessPool, OSError):
+            # A machine that cannot start workers can still display the document serially.
+            return {}
+
     def mesh(self, *, arrays: bool = False) -> dict:
         lam = getattr(self, "large_assembly_mode", False)
         out = {"faces": [], "edges": [], "sketches": [], "planes": [], "revision": self.revision, "components": [],
                "large_assembly_mode": lam}
         tol, ang = (0.5, 0.6) if lam else (0.05, 0.2)
+        prepared = self._parallel_meshes(tol, ang) if arrays else {}
         meshes = {}
         for c in self.components:
-            body = self._local_body(c, shown=True)
-            if body is None:
-                continue
-            if c.speedpak:
-                body = self.speedpak_body(c, shown=True)
-            if body not in meshes:
-                meshes[body] = tessellate_arrays(body, tol, ang)
-            local = meshes[body]
+            if c in prepared:
+                local = prepared[c]
+            else:
+                body = self._local_body(c, shown=True)
+                if body is None:
+                    continue
+                if c.speedpak:
+                    body = self.speedpak_body(c, shown=True)
+                if body not in meshes:
+                    meshes[body] = tessellate_arrays(body, tol, ang)
+                local = meshes[body]
             # Place points before rounding, keeping topology and picking in the same order.
             rotation, translation = c.matrix(self.shown_pose(c))
             if not c.speedpak:
@@ -2036,6 +2076,14 @@ class AssemblyDocument:
         if cache.get(c.name, (None,))[0] is not body:
             cache[c.name] = (body, defeature_shape(body, max_hole=None, max_fillet=None))
         return cache[c.name][1]
+
+
+def _import_mesh(part, tol, ang):
+    component = Component("Part", part, None, [0.0] * 6, False)
+    doc = component.doc()
+    if doc.body is None:
+        return {"faces": [], "edges": []}
+    return tessellate_arrays(doc.body, tol, ang)
 
 
 def _mate_residual(m, ea, eb, xa, xb, extra=None, xextra=None) -> list[float]:
